@@ -17,6 +17,36 @@
           <el-menu-item index="/reports">实验报告</el-menu-item>
           <el-menu-item index="/teacher" v-if="isTeacher">教师端</el-menu-item>
         </el-menu>
+        <div class="header-right">
+          <template v-if="isAuthenticated">
+            <el-dropdown @command="handleCommand">
+              <span class="user-info">
+                <el-avatar :size="32" class="user-avatar">
+                  {{ user?.name?.charAt(0) || 'U' }}
+                </el-avatar>
+                <span class="user-name">{{ user?.name || user?.username }}</span>
+                <el-tag :type="user?.role === 'teacher' ? 'success' : 'warning'" size="small">
+                  {{ user?.role === 'teacher' ? '教师' : '学生' }}
+                </el-tag>
+              </span>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="profile">
+                    <el-icon><User /></el-icon> 个人信息
+                  </el-dropdown-item>
+                  <el-dropdown-item divided command="logout">
+                    <el-icon><SwitchButton /></el-icon> 退出登录
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </template>
+          <template v-else>
+            <el-button type="primary" plain size="small" @click="goToLogin">
+              <el-icon><User /></el-icon> 登录/注册
+            </el-button>
+          </template>
+        </div>
       </el-header>
       <el-main class="app-main">
         <router-view />
@@ -26,22 +56,77 @@
 </template>
 
 <script>
-import { computed } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useStore } from 'vuex'
+import { ElMessageBox, ElMessage } from 'element-plus'
+import { User, SwitchButton } from '@element-plus/icons-vue'
 
 export default {
   name: 'App',
+  components: {
+    User, SwitchButton
+  },
   setup() {
     const route = useRoute()
+    const router = useRouter()
     const store = useStore()
 
     const activeMenu = computed(() => route.path)
     const isTeacher = computed(() => store.getters.isTeacher)
+    const isAuthenticated = computed(() => store.getters.isAuthenticated)
+    const user = computed(() => store.getters.user)
+
+    const checkStoredAuth = () => {
+      const token = localStorage.getItem('token')
+      const userStr = localStorage.getItem('user')
+      
+      if (token && userStr && !store.state.isAuthenticated) {
+        try {
+          const userData = JSON.parse(userStr)
+          store.commit('SET_USER', userData)
+          store.commit('SET_TOKEN', token)
+        } catch (e) {
+          console.error('恢复登录状态失败:', e)
+        }
+      }
+    }
+
+    const goToLogin = () => {
+      router.push('/login')
+    }
+
+    const handleCommand = (command) => {
+      if (command === 'logout') {
+        ElMessageBox.confirm(
+          '确定要退出登录吗？',
+          '确认退出',
+          {
+            confirmButtonText: '确定',
+            cancelButtonText: '取消',
+            type: 'warning'
+          }
+        ).then(() => {
+          store.commit('LOGOUT')
+          ElMessage.success('已退出登录')
+          router.push('/login')
+        }).catch(() => {})
+      } else if (command === 'profile') {
+        ElMessage.info('个人信息开发中...')
+      }
+    }
+
+    onMounted(() => {
+      checkStoredAuth()
+    })
 
     return {
       activeMenu,
-      isTeacher
+      isTeacher,
+      isAuthenticated,
+      user,
+      goToLogin,
+      handleCommand
     }
   }
 }
@@ -85,6 +170,7 @@ export default {
 .header-menu {
   background: transparent;
   border-bottom: none;
+  flex: 1;
 }
 
 .header-menu .el-menu-item {
@@ -98,6 +184,39 @@ export default {
   color: white;
   background-color: rgba(255, 255, 255, 0.1);
   border-bottom: none;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  margin-left: 20px;
+}
+
+.user-info {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  padding: 5px 10px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.1);
+  transition: all 0.3s;
+}
+
+.user-info:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.user-avatar {
+  background: linear-gradient(135deg, #ff6b6b, #ffa502);
+  color: white;
+  font-weight: bold;
+}
+
+.user-name {
+  color: white;
+  margin-left: 10px;
+  margin-right: 10px;
+  font-size: 14px;
 }
 
 .app-main {

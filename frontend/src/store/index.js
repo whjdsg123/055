@@ -2,10 +2,10 @@ import { createStore } from 'vuex'
 
 export default createStore({
   state: {
-    user: {
-      role: 'student',
-      name: '学生用户'
-    },
+    user: null,
+    token: null,
+    refreshToken: null,
+    isAuthenticated: false,
     currentExperiment: null,
     circuitElements: [],
     circuitConnections: [],
@@ -47,7 +47,10 @@ export default createStore({
     ]
   },
   getters: {
-    isTeacher: (state) => state.user.role === 'teacher',
+    isTeacher: (state) => state.user?.role === 'teacher',
+    isAuthenticated: (state) => state.isAuthenticated,
+    user: (state) => state.user,
+    token: (state) => state.token,
     currentExperiment: (state) => state.currentExperiment,
     circuitElements: (state) => state.circuitElements,
     circuitConnections: (state) => state.circuitConnections,
@@ -56,8 +59,29 @@ export default createStore({
     elementLibrary: (state) => state.elementLibrary
   },
   mutations: {
+    SET_USER(state, user) {
+      state.user = user
+    },
+    SET_TOKEN(state, token) {
+      state.token = token
+      state.isAuthenticated = !!token
+    },
+    SET_REFRESH_TOKEN(state, token) {
+      state.refreshToken = token
+    },
+    LOGOUT(state) {
+      state.user = null
+      state.token = null
+      state.refreshToken = null
+      state.isAuthenticated = false
+      localStorage.removeItem('token')
+      localStorage.removeItem('refreshToken')
+      localStorage.removeItem('user')
+    },
     SET_USER_ROLE(state, role) {
-      state.user.role = role
+      if (state.user) {
+        state.user.role = role
+      }
     },
     SET_CURRENT_EXPERIMENT(state, experiment) {
       state.currentExperiment = experiment
@@ -90,6 +114,79 @@ export default createStore({
     }
   },
   actions: {
+    async login({ commit }, credentials) {
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(credentials)
+      })
+
+      const result = await response.json()
+
+      if (result.success) {
+        commit('SET_USER', result.data.user)
+        commit('SET_TOKEN', result.data.access_token)
+        commit('SET_REFRESH_TOKEN', result.data.refresh_token)
+      }
+
+      return result
+    },
+
+    async register({ commit }, userData) {
+      const response = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(userData)
+      })
+
+      return await response.json()
+    },
+
+    async refreshToken({ commit, state }) {
+      if (!state.refreshToken) {
+        return { success: false, message: '无刷新令牌' }
+      }
+
+      const response = await fetch('/api/auth/refresh', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${state.refreshToken}`
+        }
+      })
+
+      const result = await response.json()
+
+      if (result.success) {
+        commit('SET_TOKEN', result.data.access_token)
+      }
+
+      return result
+    },
+
+    async fetchUserProfile({ commit, state }) {
+      if (!state.token) {
+        return { success: false, message: '未登录' }
+      }
+
+      const response = await fetch('/api/auth/profile', {
+        headers: {
+          'Authorization': `Bearer ${state.token}`
+        }
+      })
+
+      const result = await response.json()
+
+      if (result.success) {
+        commit('SET_USER', result.data.user)
+      }
+
+      return result
+    },
+
     async submitCircuitForAnalysis({ commit, state }) {
       const circuitData = {
         elements: state.circuitElements,
@@ -97,11 +194,16 @@ export default createStore({
       }
 
       try {
+        const headers = {
+          'Content-Type': 'application/json'
+        }
+        if (state.token) {
+          headers['Authorization'] = `Bearer ${state.token}`
+        }
+
         const response = await fetch('/api/circuit/analyze', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json'
-          },
+          headers,
           body: JSON.stringify(circuitData)
         })
 
@@ -116,11 +218,16 @@ export default createStore({
 
     async saveExperimentReport({ state }, reportData) {
       try {
+        const headers = {
+          'Content-Type': 'application/json'
+        }
+        if (state.token) {
+          headers['Authorization'] = `Bearer ${state.token}`
+        }
+
         const response = await fetch('/api/reports', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json'
-          },
+          headers,
           body: JSON.stringify({
             ...reportData,
             circuitData: {

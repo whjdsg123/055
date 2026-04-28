@@ -123,6 +123,13 @@
 
       <el-tab-pane label="元件参数设置" name="elements">
         <div class="tab-content">
+          <div class="element-config-header">
+            <span>自定义元件参数，修改后新添加的元件将使用新的默认值</span>
+            <el-button type="primary" @click="loadElementConfig" :loading="loadingElements">
+              <el-icon><Refresh /></el-icon> 刷新配置
+            </el-button>
+          </div>
+          
           <el-row :gutter="20">
             <el-col :span="8" v-for="element in editableElements" :key="element.type">
               <el-card class="element-config-card">
@@ -133,35 +140,85 @@
                   </div>
                 </template>
 
-                <el-form label-width="80px">
-                  <el-form-item label="类型" v-if="element.type">
-                    <el-input :value="element.type" disabled />
-                  </el-form-item>
+                <el-form label-width="100px">
                   <el-form-item label="默认电压" v-if="element.defaultVoltage !== undefined">
                     <el-input-number
                       v-model="element.defaultVoltage"
-                      :min="0"
+                      :min="element.minVoltage || 0"
+                      :max="element.maxVoltage || 100"
                       :step="0.5"
                       :precision="1"
+                      style="width: 140px;"
                     />
                     <span class="unit">V</span>
+                    <div class="range-hint">
+                      范围: {{ element.minVoltage || 0 }} - {{ element.maxVoltage || 100 }} V
+                    </div>
                   </el-form-item>
                   <el-form-item label="默认电阻" v-if="element.defaultResistance !== undefined">
                     <el-input-number
                       v-model="element.defaultResistance"
-                      :min="0"
+                      :min="element.minResistance || 0"
+                      :max="element.maxResistance || 10000"
                       :step="1"
+                      style="width: 140px;"
                     />
                     <span class="unit">Ω</span>
+                    <div class="range-hint">
+                      范围: {{ element.minResistance || 0 }} - {{ element.maxResistance || 10000 }} Ω
+                    </div>
                   </el-form-item>
                   <el-form-item label="引脚数量" v-if="element.pins">
                     <el-input-number v-model="element.pins" :min="2" :max="4" />
                   </el-form-item>
+                  <el-form-item label="最小电压" v-if="element.defaultVoltage !== undefined">
+                    <el-input-number
+                      v-model="element.minVoltage"
+                      :min="0"
+                      :max="1000"
+                      :step="0.5"
+                      style="width: 140px;"
+                    />
+                    <span class="unit">V</span>
+                  </el-form-item>
+                  <el-form-item label="最大电压" v-if="element.defaultVoltage !== undefined">
+                    <el-input-number
+                      v-model="element.maxVoltage"
+                      :min="0"
+                      :max="10000"
+                      :step="1"
+                      style="width: 140px;"
+                    />
+                    <span class="unit">V</span>
+                  </el-form-item>
+                  <el-form-item label="最小电阻" v-if="element.defaultResistance !== undefined">
+                    <el-input-number
+                      v-model="element.minResistance"
+                      :min="0"
+                      :max="10000"
+                      :step="1"
+                      style="width: 140px;"
+                    />
+                    <span class="unit">Ω</span>
+                  </el-form-item>
+                  <el-form-item label="最大电阻" v-if="element.defaultResistance !== undefined">
+                    <el-input-number
+                      v-model="element.maxResistance"
+                      :min="0"
+                      :max="100000"
+                      :step="10"
+                      style="width: 140px;"
+                    />
+                    <span class="unit">Ω</span>
+                  </el-form-item>
                 </el-form>
 
                 <template #footer>
-                  <el-button type="primary" size="small" @click="saveElementConfig(element)">
-                    保存设置
+                  <el-button type="primary" size="small" @click="saveElementConfig(element)" :loading="element.saving">
+                    <el-icon><Check /></el-icon> 保存设置
+                  </el-button>
+                  <el-button size="small" @click="resetElementConfig(element)">
+                    <el-icon><RefreshRight /></el-icon> 重置
                   </el-button>
                 </template>
               </el-card>
@@ -330,22 +387,30 @@
 </template>
 
 <script>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { useStore } from 'vuex'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Edit, Warning, Delete, Search, View, EditPen, Picture } from '@element-plus/icons-vue'
+import { 
+  Plus, Edit, Warning, Delete, Search, View, EditPen, Picture, 
+  Refresh, Check, RefreshRight 
+} from '@element-plus/icons-vue'
 
 export default {
   name: 'TeacherDashboard',
   components: {
-    Plus, Edit, Warning, Delete, Search, View, EditPen, Picture
+    Plus, Edit, Warning, Delete, Search, View, EditPen, Picture,
+    Refresh, Check, RefreshRight
   },
   setup() {
+    const store = useStore()
     const activeTab = ref('experiments')
+    const loadingElements = ref(false)
 
     const teacherExperiments = ref([])
     const submissions = ref([])
     const filteredSubmissions = ref([])
     const editableElements = ref([])
+    const originalElementConfigs = ref([])
 
     const filterExperiment = ref(null)
     const filterStatus = ref(null)
@@ -384,6 +449,113 @@ export default {
       { type: 'ammeter', name: '电流表' },
       { type: 'voltmeter', name: '电压表' }
     ])
+
+    const getAuthHeaders = () => {
+      const headers = {
+        'Content-Type': 'application/json'
+      }
+      if (store.getters.token) {
+        headers['Authorization'] = `Bearer ${store.getters.token}`
+      }
+      return headers
+    }
+
+    const loadElementConfig = async () => {
+      loadingElements.value = true
+      try {
+        const response = await fetch('/api/teacher/elements', {
+          headers: getAuthHeaders()
+        })
+        const result = await response.json()
+        
+        if (result.success) {
+          editableElements.value = result.elements.map(elem => ({
+            ...elem,
+            saving: false
+          }))
+          originalElementConfigs.value = JSON.parse(JSON.stringify(editableElements.value))
+        } else {
+          loadDefaultElements()
+        }
+      } catch (error) {
+        console.error('加载元件配置失败:', error)
+        loadDefaultElements()
+      } finally {
+        loadingElements.value = false
+      }
+    }
+
+    const loadDefaultElements = () => {
+      editableElements.value = [
+        { type: 'battery', name: '电池', icon: '🔋', defaultVoltage: 1.5, minVoltage: 0, maxVoltage: 12, pins: 2, saving: false },
+        { type: 'resistor', name: '电阻', icon: '⚡', defaultResistance: 10, minResistance: 1, maxResistance: 1000, pins: 2, saving: false },
+        { type: 'bulb', name: '灯泡', icon: '💡', defaultResistance: 20, minResistance: 5, maxResistance: 100, pins: 2, saving: false },
+        { type: 'switch', name: '开关', icon: '🔘', pins: 2, saving: false },
+        { type: 'wire', name: '导线', icon: '➖', pins: 2, saving: false },
+        { type: 'ammeter', name: '电流表', icon: '📊', pins: 2, saving: false },
+        { type: 'voltmeter', name: '电压表', icon: '📈', pins: 2, saving: false }
+      ]
+      originalElementConfigs.value = JSON.parse(JSON.stringify(editableElements.value))
+    }
+
+    const saveElementConfig = async (element) => {
+      element.saving = true
+      try {
+        const updates = {}
+        if (element.defaultVoltage !== undefined) {
+          updates.defaultVoltage = element.defaultVoltage
+        }
+        if (element.defaultResistance !== undefined) {
+          updates.defaultResistance = element.defaultResistance
+        }
+        if (element.pins !== undefined) {
+          updates.pins = element.pins
+        }
+        if (element.minVoltage !== undefined) {
+          updates.minVoltage = element.minVoltage
+        }
+        if (element.maxVoltage !== undefined) {
+          updates.maxVoltage = element.maxVoltage
+        }
+        if (element.minResistance !== undefined) {
+          updates.minResistance = element.minResistance
+        }
+        if (element.maxResistance !== undefined) {
+          updates.maxResistance = element.maxResistance
+        }
+
+        const response = await fetch(`/api/teacher/elements/${element.type}`, {
+          method: 'PUT',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(updates)
+        })
+
+        const result = await response.json()
+
+        if (result.success) {
+          ElMessage.success(`${element.name} 参数已保存`)
+          const origIndex = originalElementConfigs.value.findIndex(e => e.type === element.type)
+          if (origIndex !== -1) {
+            originalElementConfigs.value[origIndex] = JSON.parse(JSON.stringify(element))
+          }
+        } else {
+          ElMessage.error(result.message || '保存失败')
+        }
+      } catch (error) {
+        console.error('保存元件配置失败:', error)
+        ElMessage.error('保存失败，请稍后重试')
+      } finally {
+        element.saving = false
+      }
+    }
+
+    const resetElementConfig = (element) => {
+      const original = originalElementConfigs.value.find(e => e.type === element.type)
+      if (original) {
+        Object.assign(element, JSON.parse(JSON.stringify(original)))
+        ElMessage.info(`${element.name} 已重置`)
+      }
+    }
 
     const getDifficultyType = (difficulty) => {
       const types = {
@@ -438,16 +610,6 @@ export default {
         { id: 'SUB004', studentName: '赵六', experimentName: '探究欧姆定律', submitTime: Date.now() - 172800000, status: 'graded', score: 88 }
       ]
       filteredSubmissions.value = submissions.value
-
-      editableElements.value = [
-        { type: 'battery', name: '电池', icon: '🔋', defaultVoltage: 1.5, pins: 2 },
-        { type: 'resistor', name: '电阻', icon: '⚡', defaultResistance: 10, pins: 2 },
-        { type: 'bulb', name: '灯泡', icon: '💡', defaultResistance: 20, pins: 2 },
-        { type: 'switch', name: '开关', icon: '🔘', pins: 2 },
-        { type: 'wire', name: '导线', icon: '➖', pins: 2 },
-        { type: 'ammeter', name: '电流表', icon: '📊', pins: 2 },
-        { type: 'voltmeter', name: '电压表', icon: '📈', pins: 2 }
-      ]
 
       statistics.totalExperiments = teacherExperiments.value.length
       statistics.totalStudents = 50
@@ -570,16 +732,14 @@ export default {
       ElMessage.info(`查看电路图: ${submission.studentName}`)
     }
 
-    const saveElementConfig = (element) => {
-      ElMessage.success(`${element.name} 参数已保存`)
-    }
-
     onMounted(() => {
       loadData()
+      loadElementConfig()
     })
 
     return {
       activeTab,
+      loadingElements,
       teacherExperiments,
       submissions,
       filteredSubmissions,
@@ -607,7 +767,9 @@ export default {
       gradeSubmission,
       submitGrade,
       viewCircuit,
-      saveElementConfig
+      saveElementConfig,
+      resetElementConfig,
+      loadElementConfig
     }
   }
 }
@@ -632,6 +794,17 @@ export default {
 
 .tab-content {
   padding: 20px 0;
+}
+
+.element-config-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+  padding: 12px 20px;
+  background: linear-gradient(135deg, #e3f2fd 0%, #f3e5f5 100%);
+  border-radius: 8px;
+  color: #667eea;
 }
 
 .text-gray {
@@ -660,6 +833,12 @@ export default {
 .unit {
   margin-left: 10px;
   color: #606266;
+}
+
+.range-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #909399;
 }
 
 .stat-card {
